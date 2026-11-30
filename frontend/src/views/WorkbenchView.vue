@@ -86,6 +86,65 @@
       </form>
     </div>
 
+    <div v-if="showReceipt" class="modal-backdrop" data-testid="receipt-modal">
+      <form class="modal" @submit.prevent="submitReceipt">
+        <h3>领用双营养盐共超标证据</h3>
+        <p class="page-desc">
+          上报赤潮必须引用一份「可领用」共超标证据，系统会按证据快照的规则界线复核并校验海域。
+        </p>
+        <label class="create-field">
+          <span>证据回执编号</span>
+          <input
+            v-model="receiptNo"
+            data-testid="receipt-no"
+            placeholder="例如 NE-0001"
+            required
+          />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="showReceipt = false">取消</button>
+          <button class="btn primary" data-testid="submit-receipt" type="submit" :disabled="submitting">
+            {{ submitting ? '核验中…' : '提交上报' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <section v-if="meta.key === 'nutrient_monitor'" class="evidence-panel" data-testid="evidence-panel">
+      <header class="panel-head">
+        <h3>双营养盐共超标证据与判定规则</h3>
+        <button class="btn" type="button" data-testid="refresh-evidence" @click="loadNutrientContext">刷新</button>
+      </header>
+      <p v-if="currentRule" class="page-desc">
+        当前生效规则：{{ currentRule.rule_version }}（硝酸盐界线 {{ currentRule.nitrate_limit_mg_l }}
+        {{ currentRule.unit }}、磷酸盐界线 {{ currentRule.phosphate_limit_mg_l }} {{ currentRule.unit }}）
+      </p>
+      <div class="table-scroll"><table class="data-table">
+        <thead>
+          <tr>
+            <th>回执编号</th><th>状态</th><th>样品</th><th>所属海域</th>
+            <th>采样深度</th><th>判定规则</th><th>硝酸盐界线</th><th>磷酸盐界线</th><th>领用案件</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in evidences" :key="item.receipt_no" :data-testid="`evidence-${item.receipt_no}`">
+            <td>{{ item.receipt_no }}</td>
+            <td>{{ item.status }}</td>
+            <td>#{{ item.sample_id }} {{ item.station }}</td>
+            <td>{{ item.sea_area }}</td>
+            <td>{{ item.depth }}</td>
+            <td>{{ item.rule_version }}</td>
+            <td>{{ item.nitrate_limit_mg_l }}</td>
+            <td>{{ item.phosphate_limit_mg_l }}</td>
+            <td>{{ item.consumed_by_alert_id ?? '—' }}</td>
+          </tr>
+          <tr v-if="!evidences.length">
+            <td colspan="9" class="empty-state">暂无共超标证据，仅双营养盐共同超标的样品可开立</td>
+          </tr>
+        </tbody>
+      </table></div>
+    </section>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -100,8 +159,12 @@ import {
   createEntry,
   downloadEntries,
   listEntries,
+  listNutrientEvidences,
+  listNutrientRules,
   moduleMeta,
   runAction as applyAction,
+  type NutrientEvidence,
+  type NutrientRule,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
 
@@ -115,6 +178,16 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+
+// 赤潮上报「上报赤潮」需要引用共超标证据回执。
+const showReceipt = ref(false)
+const submitting = ref(false)
+const receiptNo = ref('')
+const pendingActionRow = ref<EntryRow | null>(null)
+
+// 营养盐模块的证据与规则上下文。
+const evidences = ref<NutrientEvidence[]>([])
+const currentRule = ref<NutrientRule | null>(null)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -167,12 +240,52 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  // 赤潮上报必须引用共超标证据回执，先弹窗收集，再随动作提交。
+  if (meta.key === 'red_tide_alert' && action === '上报赤潮') {
+    pendingActionRow.value = row
+    receiptNo.value = ''
+    showReceipt.value = true
+    return
+  }
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
     await reload()
+    if (meta.key === 'nutrient_monitor') await loadNutrientContext()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  }
+}
+
+async function submitReceipt() {
+  if (!pendingActionRow.value) return
+  submitting.value = true
+  errorMessage.value = ''
+  try {
+    const result = await applyAction(meta.key, Number(pendingActionRow.value.id), '上报赤潮', {
+      evidence_receipt_no: receiptNo.value.trim(),
+    })
+    if (!result.ok) throw new Error(result.message)
+    showReceipt.value = false
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '上报失败'
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function loadNutrientContext() {
+  try {
+    const [evidenceResult, ruleResult] = await Promise.all([
+      listNutrientEvidences(),
+      listNutrientRules(),
+    ])
+    evidences.value = evidenceResult.items
+    currentRule.value =
+      ruleResult.items.find((rule) => rule.rule_version === ruleResult.current_version) ?? null
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '营养盐上下文读取失败'
   }
 }
 
@@ -190,5 +303,27 @@ async function reload() {
   }
 }
 
-onMounted(reload)
+onMounted(() => {
+  void reload()
+  if (meta.key === 'nutrient_monitor') void loadNutrientContext()
+})
 </script>
+
+<style scoped>
+.evidence-panel {
+  margin-top: 24px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 16px;
+  background: #f8fafc;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.panel-head h3 {
+  margin: 0;
+}
+</style>

@@ -38,11 +38,55 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  extra: Record<string, string> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, ...extra }),
   })
+  return await response.json()
+}
+
+export type NutrientEvidence = {
+  id: number
+  receipt_no: string
+  status: string
+  sample_id: number
+  station: string
+  sea_area: string
+  depth: string
+  rule_version: string
+  nitrate_limit_mg_l: number
+  phosphate_limit_mg_l: number
+  consumed_by_alert_id: number | null
+}
+
+export async function listNutrientEvidences(
+  status?: string,
+): Promise<{ items: NutrientEvidence[]; total: number }> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : ''
+  const response = await request(`/api/nutrient/evidences${query}`)
+  if (!response.ok) throw new Error('共超标证据读取失败')
+  return await response.json()
+}
+
+export type NutrientRule = {
+  id: number
+  rule_version: string
+  effective_date: string
+  nitrate_limit_mg_l: number
+  phosphate_limit_mg_l: number
+  unit: string
+  note: string
+}
+
+export async function listNutrientRules(): Promise<{
+  items: NutrientRule[]
+  current_version: string
+  total: number
+}> {
+  const response = await request('/api/nutrient/rules')
+  if (!response.ok) throw new Error('营养盐判定规则读取失败')
   return await response.json()
 }
 

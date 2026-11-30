@@ -3,7 +3,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.nutrient_rules import catalog_rows
+
 SEED_ROWS: dict[str, list[dict[str, Any]]] = {
+    "nutrient_rules": catalog_rows(),
+    "nutrient_evidences": [],
     "station_register": [{'id': 1,
   'status': '待建站',
   'pending': True,

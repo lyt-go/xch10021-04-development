@@ -29,3 +29,9 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 赤潮上报「上报赤潮」时随动作提交的共超标证据回执编号。
+    evidence_receipt_no: str | None = None
+    # 规则更正时提交的新界线（mg/L）与说明。
+    nitrate_limit_mg_l: float | None = None
+    phosphate_limit_mg_l: float | None = None
+    effective_date: str | None = None
